@@ -112,9 +112,25 @@ function SidebarSearch() {
     const debounceRef = useRef<NodeJS.Timeout | null>(null);
     const isNavigatingRef = useRef(false);
 
+    const searchQueryRef = useRef(searchQuery);
+    const hasSearchedRef = useRef(hasSearched);
+    const isFocusedRef = useRef(isFocused);
+
+    useEffect(() => {
+        searchQueryRef.current = searchQuery;
+    }, [searchQuery]);
+
+    useEffect(() => {
+        hasSearchedRef.current = hasSearched;
+    }, [hasSearched]);
+
+    useEffect(() => {
+        isFocusedRef.current = isFocused;
+    }, [isFocused]);
+
     useEffect(() => {
         isNavigatingRef.current = false;
-        if (searchQuery && hasSearched && !isFocused) {
+        if (searchQueryRef.current && hasSearchedRef.current && !isFocusedRef.current) {
             setSearchResults([]);
             setHasSearched(false);
             setHighlightedIndex(0);
