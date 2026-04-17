@@ -24,6 +24,8 @@ import Header from "./Header";
 
 const MAX_ITEMS = 5;
 
+type SectionState = "loading" | "empty" | "hasItems";
+
 function QuickAccess() {
   const { t } = useTranslation();
   const { documents, stars } = useStores();
@@ -31,8 +33,8 @@ function QuickAccess() {
   const team = useCurrentTeam();
   const can = usePolicy(team);
 
-  const [isLoadingRecent, setIsLoadingRecent] = useState(false);
-  const [hasLoadedRecent, setHasLoadedRecent] = useState(false);
+  const [recentState, setRecentState] = useState<SectionState>("loading");
+  const [hasAttemptedRecent, setHasAttemptedRecent] = useState(false);
 
   const recentDocuments = useMemo(() => {
     return documents.recentlyViewed.slice(0, MAX_ITEMS);
@@ -46,19 +48,41 @@ function QuickAccess() {
     return documents.drafts().slice(0, MAX_ITEMS);
   }, [documents]);
 
+  const starredState: SectionState =
+    stars.isFetching ? "loading" : starredItems.length > 0 ? "hasItems" : "empty";
+
+  const draftsState: SectionState = draftDocuments.length > 0 ? "hasItems" : "empty";
+
   useEffect(() => {
-    if (!hasLoadedRecent && !isLoadingRecent) {
-      setIsLoadingRecent(true);
-      void documents.fetchRecentlyViewed({ limit: MAX_ITEMS }).then(() => {
-        setHasLoadedRecent(true);
-        setIsLoadingRecent(false);
+    if (!hasAttemptedRecent) {
+      setHasAttemptedRecent(true);
+      void documents.fetchRecentlyViewed({ limit: MAX_ITEMS }).catch(() => {
+        // Error handled by showing empty state
       });
     }
-  }, [hasLoadedRecent, isLoadingRecent, documents]);
+  }, [hasAttemptedRecent, documents]);
+
+  useEffect(() => {
+    if (hasAttemptedRecent && recentState === "loading") {
+      setRecentState(recentDocuments.length > 0 ? "hasItems" : "empty");
+    }
+  }, [hasAttemptedRecent, recentDocuments.length, recentState]);
 
   const handleViewAllDrafts = useCallback(() => {
     history.push(draftsPath());
   }, [history]);
+
+  const getCountBadge = (count: number, state: SectionState) => {
+    if (state !== "hasItems") {
+      return null;
+    }
+
+    return (
+      <Badge type="tertiary" size="xsmall">
+        {count > MAX_ITEMS ? `${MAX_ITEMS}+` : count}
+      </Badge>
+    );
+  };
 
   return (
     <Container column>
@@ -69,17 +93,13 @@ function QuickAccess() {
             <HeaderContent align="center">
               <ClockIcon size={14} />
               <HeaderTitle>{t("Recent")}</HeaderTitle>
-              {recentDocuments.length > 0 && (
-                <Badge type="tertiary" size="xsmall">
-                  {recentDocuments.length}
-                </Badge>
-              )}
+              {getCountBadge(recentDocuments.length, recentState)}
             </HeaderContent>
           }
         >
-          {isLoadingRecent && !hasLoadedRecent ? (
+          {recentState === "loading" ? (
             <LoadingPlaceholder />
-          ) : recentDocuments.length > 0 ? (
+          ) : recentState === "hasItems" ? (
             recentDocuments.map((document) => (
               <QuickAccessLink
                 key={document.id}
@@ -112,15 +132,13 @@ function QuickAccess() {
             <HeaderContent align="center">
               <StarredIcon size={14} />
               <HeaderTitle>{t("Starred")}</HeaderTitle>
-              {starredItems.length > 0 && (
-                <Badge type="tertiary" size="xsmall">
-                  {starredItems.length}
-                </Badge>
-              )}
+              {getCountBadge(starredItems.length, starredState)}
             </HeaderContent>
           }
         >
-          {starredItems.length > 0 ? (
+          {starredState === "loading" ? (
+            <LoadingPlaceholder />
+          ) : starredState === "hasItems" ? (
             starredItems.map((star) => {
               const doc = documents.get(star.documentId ?? "");
               const icon = doc?.icon || star.icon;
@@ -173,7 +191,7 @@ function QuickAccess() {
               </HeaderContent>
             }
           >
-            {draftDocuments.length > 0 ? (
+            {draftsState === "hasItems" ? (
               <>
                 {draftDocuments.map((document) => (
                   <QuickAccessLink

@@ -1,10 +1,17 @@
-import { SearchIcon, CloseIcon, DocumentIcon, CollectionIcon } from "outline-icons";
+import {
+    SearchIcon,
+    CloseIcon,
+    DocumentIcon,
+    CollectionIcon,
+    FolderIcon,
+} from "outline-icons";
 import { observer } from "mobx-react";
 import {
     useState,
     useCallback,
     useEffect,
     useRef,
+    useMemo,
 } from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
@@ -17,16 +24,41 @@ import Icon from "@shared/components/Icon";
 import { s, depths } from "@shared/styles";
 import Flex from "~/components/Flex";
 import useStores from "~/hooks/useStores";
-import { documentPath, collectionPath, searchPath } from "~/utils/routeHelpers";
+import {
+    documentPath,
+    collectionPath,
+    searchPath,
+} from "~/utils/routeHelpers";
 import DelayedMount from "~/components/DelayedMount";
 import PlaceholderText from "~/components/PlaceholderText";
 import Text from "@shared/components/Text";
 import usePersistedState from "~/hooks/usePersistedState";
 import useKeyDown from "~/hooks/useKeyDown";
 import escapeHtml from "escape-html";
+import type Collection from "~/models/Collection";
 
 const SEARCH_DEBOUNCE_MS = 200;
 const MAX_RESULTS = 10;
+const MAX_COLLECTION_RESULTS = 3;
+
+type SearchResultType = "document" | "collection";
+
+interface SearchResultItem {
+    id: string;
+    type: SearchResultType;
+    title: string;
+    icon?: string | null;
+    color?: string | null;
+    initial?: string;
+    path: string;
+    isDraft?: boolean;
+    collection?: {
+        id: string;
+        name: string;
+        icon?: string | null;
+        color?: string | null;
+    } | null;
+}
 
 function highlightText(text: string, query: string): string {
     if (!query.trim()) {
@@ -35,9 +67,33 @@ function highlightText(text: string, query: string): string {
 
     const escapedQuery = escapeHtml(query);
     const escapedText = escapeHtml(text);
-    const regex = new RegExp(`(${escapedQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+    const regex = new RegExp(
+        `(${escapedQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`,
+        "gi"
+    );
 
-    return escapedText.replace(regex, '<mark>$1</mark>');
+    return escapedText.replace(regex, "<mark>$1</mark>");
+}
+
+function getCollectionInfo(
+    collectionId: string | undefined | null,
+    collections: Collection[]
+): { id: string; name: string; icon?: string | null; color?: string | null } | null {
+    if (!collectionId) {
+        return null;
+    }
+
+    const collection = collections.find((col) => col.id === collectionId);
+    if (!collection) {
+        return null;
+    }
+
+    return {
+        id: collection.id,
+        name: collection.name,
+        icon: collection.icon,
+        color: collection.color,
+    };
 }
 
 function SidebarSearch() {
@@ -45,6 +101,7 @@ function SidebarSearch() {
     const { documents, collections } = useStores();
     const history = useHistory();
     const inputRef = useRef<HTMLInputElement>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
 
     const [searchQuery, setSearchQuery] = usePersistedState<string>(
         "sidebar-search-query",
@@ -53,51 +110,80 @@ function SidebarSearch() {
     const [isFocused, setIsFocused] = useState(false);
     const [isSearching, setIsSearching] = useState(false);
     const [highlightedIndex, setHighlightedIndex] = useState(0);
-    const [searchResults, setSearchResults] = useState<
-        {
-            id: string;
-            type: "document" | "collection";
-            title: string;
-            icon?: string | null;
-            color?: string | null;
-            initial?: string;
-            path: string;
-            isDraft?: boolean;
-        }[]
-    >([]);
+    const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
+    const [hasSearched, setHasSearched] = useState(false);
 
     const debounceRef = useRef<NodeJS.Timeout | null>(null);
 
-    useKeyDown("f", (ev: KeyboardEvent) => {
-        if (isModKey(ev) && document.activeElement !== inputRef.current) {
-            ev.preventDefault();
-            inputRef.current?.focus();
-            inputRef.current?.select();
-        }
-    });
+    const handleFocusSearch = useCallback(
+        (ev: KeyboardEvent) => {
+            if (isModKey(ev) && document.activeElement !== inputRef.current) {
+                ev.preventDefault();
+                inputRef.current?.focus();
+                inputRef.current?.select();
+            }
+        },
+        []
+    );
+
+    useKeyDown("f", handleFocusSearch);
+    useKeyDown("k", handleFocusSearch);
 
     const performSearch = useCallback(
         async (query: string) => {
             if (!query.trim()) {
                 setSearchResults([]);
                 setIsSearching(false);
+                setHasSearched(false);
                 return;
             }
 
             setIsSearching(true);
+            setHasSearched(true);
 
             try {
-                const results = await documents.searchTitles({
-                    query: query.trim(),
-                    limit: MAX_RESULTS,
-                });
+                const trimmedQuery = query.trim();
 
                 const matchedCollections = collections.all.filter((col) =>
-                    col.name.toLowerCase().includes(query.toLowerCase())
+                    col.name.toLowerCase().includes(trimmedQuery.toLowerCase())
                 );
 
-                const allResults = [
-                    ...matchedCollections.slice(0, 3).map((col) => ({
+                let documentResults: SearchResultItem[] = [];
+
+                try {
+                    const results = await documents.searchTitles({
+                        query: trimmedQuery,
+                        limit: MAX_RESULTS,
+                    });
+
+                    documentResults = results
+                        .slice(0, MAX_RESULTS)
+                        .map((result) => {
+                            const doc = documents.get(result.id);
+                            if (!doc) {
+                                return null;
+                            }
+
+                            return {
+                                id: result.id,
+                                type: "document" as const,
+                                title: doc.titleWithDefault,
+                                icon: doc.icon,
+                                color: doc.color,
+                                initial: doc.initial,
+                                path: documentPath(doc),
+                                isDraft: doc.isDraft,
+                                collection: getCollectionInfo(doc.collectionId, collections.all),
+                            };
+                        })
+                        .filter((item): item is SearchResultItem => item !== null);
+                } catch (error) {
+                    console.error("Document search failed:", error);
+                }
+
+                const collectionResults: SearchResultItem[] = matchedCollections
+                    .slice(0, MAX_COLLECTION_RESULTS)
+                    .map((col) => ({
                         id: col.id,
                         type: "collection" as const,
                         title: col.name,
@@ -105,23 +191,16 @@ function SidebarSearch() {
                         color: col.color,
                         initial: col.name.charAt(0).toUpperCase(),
                         path: collectionPath(col),
-                    })),
-                    ...results.slice(0, MAX_RESULTS).map((result) => {
-                        const doc = documents.get(result.id);
-                        return {
-                            id: result.id,
-                            type: "document" as const,
-                            title: doc?.titleWithDefault || "",
-                            icon: doc?.icon,
-                            color: doc?.color,
-                            initial: doc?.initial,
-                            path: doc ? documentPath(doc) : "",
-                            isDraft: doc?.isDraft,
-                        };
-                    }),
+                        collection: null,
+                    }));
+
+                const allResults = [
+                    ...collectionResults,
+                    ...documentResults,
                 ].slice(0, MAX_RESULTS);
 
                 setSearchResults(allResults);
+                setHighlightedIndex(0);
             } catch (error) {
                 console.error("Search failed:", error);
                 setSearchResults([]);
@@ -145,6 +224,7 @@ function SidebarSearch() {
             if (!query.trim()) {
                 setSearchResults([]);
                 setIsSearching(false);
+                setHasSearched(false);
                 return;
             }
 
@@ -159,21 +239,43 @@ function SidebarSearch() {
         setSearchQuery("");
         setSearchResults([]);
         setIsSearching(false);
+        setHasSearched(false);
+        setHighlightedIndex(0);
         inputRef.current?.focus();
     }, [setSearchQuery]);
 
     const handleFocus = useCallback(() => {
         setIsFocused(true);
-        if (searchQuery.trim()) {
+        if (searchQuery.trim() && !hasSearched) {
             void performSearch(searchQuery);
         }
-    }, [searchQuery, performSearch]);
+    }, [searchQuery, hasSearched, performSearch]);
 
     const handleBlur = useCallback(() => {
         setTimeout(() => {
-            setIsFocused(false);
-        }, 100);
+            if (document.activeElement !== inputRef.current) {
+                const container = containerRef.current;
+                const isWithinResults =
+                    container &&
+                    document.activeElement &&
+                    container.contains(document.activeElement);
+
+                if (!isWithinResults) {
+                    setIsFocused(false);
+                }
+            }
+        }, 150);
     }, []);
+
+    const navigateToResult = useCallback(
+        (result: SearchResultItem) => {
+            if (result.path) {
+                history.push(result.path);
+                setIsFocused(false);
+            }
+        },
+        [history]
+    );
 
     const handleKeyDown = useCallback(
         (ev: React.KeyboardEvent) => {
@@ -181,18 +283,23 @@ function SidebarSearch() {
 
             if (ev.key === "ArrowDown") {
                 ev.preventDefault();
-                setHighlightedIndex((prev) =>
-                    prev < totalResults - 1 ? prev + 1 : prev
-                );
+                if (totalResults > 0) {
+                    setHighlightedIndex((prev) =>
+                        prev < totalResults - 1 ? prev + 1 : 0
+                    );
+                }
             } else if (ev.key === "ArrowUp") {
                 ev.preventDefault();
-                setHighlightedIndex((prev) => (prev > 0 ? prev - 1 : 0));
+                if (totalResults > 0) {
+                    setHighlightedIndex((prev) =>
+                        prev > 0 ? prev - 1 : totalResults - 1
+                    );
+                }
             } else if (ev.key === "Enter" && totalResults > 0) {
                 ev.preventDefault();
                 const result = searchResults[highlightedIndex];
-                if (result && result.path) {
-                    history.push(result.path);
-                    setIsFocused(false);
+                if (result) {
+                    navigateToResult(result);
                 }
             } else if (ev.key === "Escape") {
                 ev.preventDefault();
@@ -204,15 +311,7 @@ function SidebarSearch() {
                 }
             }
         },
-        [searchResults, highlightedIndex, history, searchQuery, handleClearSearch]
-    );
-
-    const handleResultClick = useCallback(
-        (path: string) => {
-            history.push(path);
-            setIsFocused(false);
-        },
-        [history]
+        [searchResults, highlightedIndex, searchQuery, handleClearSearch, navigateToResult]
     );
 
     useEffect(() => {
@@ -223,10 +322,15 @@ function SidebarSearch() {
         };
     }, []);
 
-    const showResults = isFocused && searchQuery.trim().length > 0;
+    const showResults = useMemo(() => {
+        return isFocused && searchQuery.trim().length > 0;
+    }, [isFocused, searchQuery]);
+
+    const hasResults = searchResults.length > 0;
+    const showNoResults = hasSearched && !isSearching && !hasResults && searchQuery.trim();
 
     return (
-        <Container>
+        <Container ref={containerRef}>
             <SearchWrapper $focused={isFocused}>
                 <SearchIcon
                     size={16}
@@ -245,71 +349,104 @@ function SidebarSearch() {
                     $hasValue={!!searchQuery}
                 />
                 {searchQuery && (
-                    <ClearButton onClick={handleClearSearch} aria-label={t("Clear search")}>
+                    <ClearButton
+                        onClick={handleClearSearch}
+                        aria-label={t("Clear search")}
+                        tabIndex={-1}
+                    >
                         <CloseIcon size={14} />
                     </ClearButton>
                 )}
             </SearchWrapper>
             {showResults && (
-                <ResultsContainer>
+                <ResultsContainer role="listbox" aria-label={t("Search results")}>
                     {isSearching ? (
                         <LoadingPlaceholder />
-                    ) : searchResults.length > 0 ? (
-                        searchResults.map((result, index) => (
-                            <ResultItem
-                                key={result.id}
-                                $highlighted={index === highlightedIndex}
-                                onClick={() => handleResultClick(result.path)}
-                            >
-                                <ResultIcon>
-                                    {result.type === "collection" ? (
-                                        <CollectionIcon size={16} />
-                                    ) : result.icon ? (
-                                        <Icon
-                                            value={result.icon}
-                                            initial={result.initial}
-                                            color={result.color}
-                                            size={16}
-                                        />
-                                    ) : (
-                                        <DocumentIcon size={16} outline={result.isDraft} />
-                                    )}
-                                </ResultIcon>
-                                <ResultTitle
-                                    dangerouslySetInnerHTML={{
-                                        __html: highlightText(result.title, searchQuery),
-                                    }}
-                                />
-                                <ResultBadge type="tertiary" size="xsmall">
-                                    {result.type === "collection" ? t("Collection") : t("Document")}
-                                </ResultBadge>
-                            </ResultItem>
-                        ))
-                    ) : (
+                    ) : showNoResults ? (
                         <NoResults>
                             <Text type="tertiary" size="small">
-                                {t("No results for")} "
+                                {t("No results for")}{" "}
                                 <Text type="primary" size="small" weight="medium">
                                     {searchQuery}
                                 </Text>
-                                "
                             </Text>
                         </NoResults>
+                    ) : hasResults ? (
+                        <>
+                            {searchResults.map((result, index) => (
+                                <ResultItem
+                                    key={`${result.type}-${result.id}`}
+                                    $highlighted={index === highlightedIndex}
+                                    onClick={() => navigateToResult(result)}
+                                    onMouseEnter={() => setHighlightedIndex(index)}
+                                    role="option"
+                                    aria-selected={index === highlightedIndex}
+                                >
+                                    <ResultIcon>
+                                        {result.type === "collection" ? (
+                                            result.icon ? (
+                                                <Icon
+                                                    value={result.icon}
+                                                    initial={result.initial}
+                                                    color={result.color}
+                                                    size={16}
+                                                />
+                                            ) : (
+                                                <CollectionIcon size={16} />
+                                            )
+                                        ) : result.icon ? (
+                                            <Icon
+                                                value={result.icon}
+                                                initial={result.initial}
+                                                color={result.color}
+                                                size={16}
+                                            />
+                                        ) : (
+                                            <DocumentIcon size={16} outline={result.isDraft} />
+                                        )}
+                                    </ResultIcon>
+                                    <ResultContent>
+                                        <ResultTitle
+                                            dangerouslySetInnerHTML={{
+                                                __html: highlightText(result.title, searchQuery),
+                                            }}
+                                        />
+                                        {result.collection && (
+                                            <ResultContext>
+                                                <FolderIcon size={10} />
+                                                <ResultContextText>{result.collection.name}</ResultContextText>
+                                            </ResultContext>
+                                        )}
+                                    </ResultContent>
+                                    <ResultBadge type="tertiary" size="xsmall">
+                                        {result.type === "collection"
+                                            ? t("Collection")
+                                            : result.isDraft
+                                                ? t("Draft")
+                                                : t("Document")}
+                                    </ResultBadge>
+                                </ResultItem>
+                            ))}
+                        </>
+                    ) : null}
+                    {hasResults && (
+                        <ViewAllLink
+                            onClick={() => {
+                                history.push(
+                                    searchPath({
+                                        query: searchQuery,
+                                        ref: "sidebar",
+                                    })
+                                );
+                                setIsFocused(false);
+                            }}
+                            role="option"
+                        >
+                            <Text type="primary" size="small" weight="medium">
+                                {t("View all results")} →
+                            </Text>
+                        </ViewAllLink>
                     )}
-                    <ViewAllLink
-                        onClick={() => {
-                            history.push(
-                                searchPath({
-                                    query: searchQuery,
-                                    ref: "sidebar",
-                                })
-                            );
-                        }}
-                    >
-                        <Text type="primary" size="small" weight="medium">
-                            {t("View all results")} →
-                        </Text>
-                    </ViewAllLink>
                 </ResultsContainer>
             )}
             {!showResults && !searchQuery && (
@@ -435,8 +572,15 @@ const ResultIcon = styled.div`
   color: ${s("textSecondary")};
 `;
 
-const ResultTitle = styled.div`
+const ResultContent = styled.div`
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+`;
+
+const ResultTitle = styled.div`
   font-size: 14px;
   color: ${s("text")};
   white-space: nowrap;
@@ -451,6 +595,20 @@ const ResultTitle = styled.div`
     padding: 0 2px;
     font-weight: 600;
   }
+`;
+
+const ResultContext = styled(Flex)`
+  gap: 4px;
+  align-items: center;
+  color: ${s("textTertiary")};
+`;
+
+const ResultContextText = styled.span`
+  font-size: 11px;
+  color: ${s("textTertiary")};
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `;
 
 const ResultBadge = styled(Text)`
