@@ -15,10 +15,11 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
-import { useHistory } from "react-router-dom";
+import { useHistory, useLocation } from "react-router-dom";
 import {
     isModKey,
     shortcutSeparator,
+    metaDisplay,
 } from "@shared/utils/keyboard";
 import Icon from "@shared/components/Icon";
 import { s, depths } from "@shared/styles";
@@ -100,6 +101,7 @@ function SidebarSearch() {
     const { t } = useTranslation();
     const { documents, collections } = useStores();
     const history = useHistory();
+    const location = useLocation();
     const inputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -114,6 +116,7 @@ function SidebarSearch() {
     const [hasSearched, setHasSearched] = useState(false);
 
     const debounceRef = useRef<NodeJS.Timeout | null>(null);
+    const isNavigatingRef = useRef(false);
 
     const handleFocusSearch = useCallback(
         (ev: KeyboardEvent) => {
@@ -128,6 +131,16 @@ function SidebarSearch() {
 
     useKeyDown("f", handleFocusSearch);
     useKeyDown("k", handleFocusSearch);
+
+    useEffect(() => {
+        isNavigatingRef.current = false;
+        if (searchQuery && hasSearched && !isFocused) {
+            setSearchResults([]);
+            setHasSearched(false);
+            setHighlightedIndex(0);
+            setIsSearching(false);
+        }
+    }, [location.pathname]);
 
     const performSearch = useCallback(
         async (query: string) => {
@@ -251,28 +264,29 @@ function SidebarSearch() {
         }
     }, [searchQuery, hasSearched, performSearch]);
 
-    const handleBlur = useCallback(() => {
-        setTimeout(() => {
-            if (document.activeElement !== inputRef.current) {
-                const container = containerRef.current;
-                const isWithinResults =
-                    container &&
-                    document.activeElement &&
-                    container.contains(document.activeElement);
+    const handleBlur = useCallback((ev: React.FocusEvent) => {
+        const container = containerRef.current;
+        const relatedTarget = ev.relatedTarget as HTMLElement | null;
 
-                if (!isWithinResults) {
-                    setIsFocused(false);
-                }
-            }
-        }, 150);
+        const isWithinContainer =
+            container &&
+            relatedTarget &&
+            container.contains(relatedTarget);
+
+        if (!isWithinContainer && !isNavigatingRef.current) {
+            setIsFocused(false);
+        }
     }, []);
 
     const navigateToResult = useCallback(
         (result: SearchResultItem) => {
-            if (result.path) {
-                history.push(result.path);
-                setIsFocused(false);
+            if (!result.path) {
+                return;
             }
+
+            isNavigatingRef.current = true;
+            setIsFocused(false);
+            history.push(result.path);
         },
         [history]
     );
@@ -432,6 +446,7 @@ function SidebarSearch() {
                     {hasResults && (
                         <ViewAllLink
                             onClick={() => {
+                                isNavigatingRef.current = true;
                                 history.push(
                                     searchPath({
                                         query: searchQuery,
@@ -452,9 +467,8 @@ function SidebarSearch() {
             {!showResults && !searchQuery && (
                 <ShortcutHint>
                     <Text type="tertiary" size="xsmall">
-                        {isModKey({ metaKey: true } as KeyboardEvent)
-                            ? `⌘${shortcutSeparator}K`
-                            : `Ctrl${shortcutSeparator}K`}
+                        {metaDisplay}
+                        {shortcutSeparator}K
                     </Text>
                 </ShortcutHint>
             )}
