@@ -1,6 +1,6 @@
 import fractionalIndex from "fractional-index";
 import { observer } from "mobx-react";
-import { useState, useEffect, useCallback } from "react";
+import { useEffect, useCallback } from "react";
 import type { DropTargetMonitor } from "react-dnd";
 import { useDrop, useDrag } from "react-dnd";
 import { getEmptyImage } from "react-dnd-html5-backend";
@@ -9,6 +9,7 @@ import type Collection from "~/models/Collection";
 import type Document from "~/models/Document";
 import CollectionIcon from "~/components/Icons/CollectionIcon";
 import { useLocationSidebarContext } from "~/hooks/useLocationSidebarContext";
+import usePersistedState from "~/hooks/usePersistedState";
 import useStores from "~/hooks/useStores";
 import type { DragObject } from "../hooks/useDragAndDrop";
 import CollectionLink from "./CollectionLink";
@@ -25,6 +26,10 @@ type Props = {
   belowCollection: Collection | void;
 };
 
+function getCollectionExpandedKey(collectionId: string, sidebarContext: string): string {
+  return `sidebar-collection-expanded-${sidebarContext}-${collectionId}`;
+}
+
 function DraggableCollectionLink({
   collection,
   activeDocument,
@@ -33,10 +38,16 @@ function DraggableCollectionLink({
   const locationSidebarContext = useLocationSidebarContext();
   const sidebarContext = useSidebarContext();
   const { ui, policies, collections } = useStores();
-  const [expanded, setExpanded] = useState(
+
+  const initialExpanded =
     collection.id === ui.activeCollectionId &&
-      sidebarContext === locationSidebarContext
+    sidebarContext === locationSidebarContext;
+
+  const [expanded, setExpanded] = usePersistedState<boolean>(
+    getCollectionExpandedKey(collection.id, sidebarContext),
+    initialExpanded
   );
+
   const belowCollectionIndex = belowCollection ? belowCollection.index : null;
 
   // Context-based recursive expand/collapse for descendant DocumentLinks
@@ -139,7 +150,7 @@ function DraggableCollectionLink({
   );
 }
 
-const Draggable = styled("div")<{ $isDragging: boolean }>`
+const Draggable = styled("div") <{ $isDragging: boolean }>`
   transition: opacity 250ms ease;
   opacity: ${(props) => (props.$isDragging ? 0.1 : 1)};
   pointer-events: ${(props) => (props.$isDragging ? "none" : "inherit")};
