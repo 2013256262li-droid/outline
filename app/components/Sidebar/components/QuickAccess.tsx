@@ -33,8 +33,8 @@ function QuickAccess() {
   const team = useCurrentTeam();
   const can = usePolicy(team);
 
-  const [recentState, setRecentState] = useState<SectionState>("loading");
-  const [hasAttemptedRecent, setHasAttemptedRecent] = useState(false);
+  const [isLoadingRecent, setIsLoadingRecent] = useState(false);
+  const [hasAttemptedFetch, setHasAttemptedFetch] = useState(false);
 
   const recentDocuments = useMemo(() => {
     return documents.recentlyViewed.slice(0, MAX_ITEMS);
@@ -48,25 +48,42 @@ function QuickAccess() {
     return documents.drafts().slice(0, MAX_ITEMS);
   }, [documents]);
 
-  const starredState: SectionState =
-    stars.isFetching ? "loading" : starredItems.length > 0 ? "hasItems" : "empty";
+  const recentState: SectionState = useMemo(() => {
+    if (isLoadingRecent) {
+      return "loading";
+    }
+    if (!hasAttemptedFetch) {
+      return "loading";
+    }
+    return recentDocuments.length > 0 ? "hasItems" : "empty";
+  }, [isLoadingRecent, hasAttemptedFetch, recentDocuments.length]);
 
-  const draftsState: SectionState = draftDocuments.length > 0 ? "hasItems" : "empty";
+  const starredState: SectionState = useMemo(() => {
+    if (stars.isFetching) {
+      return "loading";
+    }
+    return starredItems.length > 0 ? "hasItems" : "empty";
+  }, [stars.isFetching, starredItems.length]);
+
+  const draftsState: SectionState = useMemo(() => {
+    return draftDocuments.length > 0 ? "hasItems" : "empty";
+  }, [draftDocuments.length]);
 
   useEffect(() => {
-    if (!hasAttemptedRecent) {
-      setHasAttemptedRecent(true);
-      void documents.fetchRecentlyViewed({ limit: MAX_ITEMS }).catch(() => {
-        // Error handled by showing empty state
-      });
-    }
-  }, [hasAttemptedRecent, documents]);
+    if (!hasAttemptedFetch) {
+      setIsLoadingRecent(true);
+      setHasAttemptedFetch(true);
 
-  useEffect(() => {
-    if (hasAttemptedRecent && recentState === "loading") {
-      setRecentState(recentDocuments.length > 0 ? "hasItems" : "empty");
+      documents
+        .fetchRecentlyViewed({ limit: MAX_ITEMS })
+        .then(() => {
+          setIsLoadingRecent(false);
+        })
+        .catch(() => {
+          setIsLoadingRecent(false);
+        });
     }
-  }, [hasAttemptedRecent, recentDocuments.length, recentState]);
+  }, [hasAttemptedFetch, documents]);
 
   const handleViewAllDrafts = useCallback(() => {
     history.push(draftsPath());
