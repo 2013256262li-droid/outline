@@ -16,11 +16,6 @@ import {
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
 import { useHistory, useLocation } from "react-router-dom";
-import {
-    isModKey,
-    shortcutSeparator,
-    metaDisplay,
-} from "@shared/utils/keyboard";
 import Icon from "@shared/components/Icon";
 import { s, depths } from "@shared/styles";
 import Flex from "~/components/Flex";
@@ -34,7 +29,6 @@ import DelayedMount from "~/components/DelayedMount";
 import PlaceholderText from "~/components/PlaceholderText";
 import Text from "@shared/components/Text";
 import usePersistedState from "~/hooks/usePersistedState";
-import useKeyDown from "~/hooks/useKeyDown";
 import escapeHtml from "escape-html";
 import type Collection from "~/models/Collection";
 
@@ -117,20 +111,6 @@ function SidebarSearch() {
 
     const debounceRef = useRef<NodeJS.Timeout | null>(null);
     const isNavigatingRef = useRef(false);
-
-    const handleFocusSearch = useCallback(
-        (ev: KeyboardEvent) => {
-            if (isModKey(ev) && document.activeElement !== inputRef.current) {
-                ev.preventDefault();
-                inputRef.current?.focus();
-                inputRef.current?.select();
-            }
-        },
-        []
-    );
-
-    useKeyDown("f", handleFocusSearch);
-    useKeyDown("k", handleFocusSearch);
 
     useEffect(() => {
         isNavigatingRef.current = false;
@@ -464,14 +444,6 @@ function SidebarSearch() {
                     )}
                 </ResultsContainer>
             )}
-            {!showResults && !searchQuery && (
-                <ShortcutHint>
-                    <Text type="tertiary" size="xsmall">
-                        {metaDisplay}
-                        {shortcutSeparator}K
-                    </Text>
-                </ShortcutHint>
-            )}
         </Container>
     );
 }
@@ -653,14 +625,6 @@ const ViewAllLink = styled.div`
   &:hover {
     background: ${s("sidebarControlHoverBackground")};
   }
-`;
-
-const ShortcutHint = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 4px 8px 0;
-  pointer-events: none;
 `;
 
 const LoadingWrapper = styled.div`
